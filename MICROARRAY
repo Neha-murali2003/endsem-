@@ -1,0 +1,52 @@
+
+# ------------------------------------------------------------
+# PART K: THREE DENSITY PLOTS IN ONE FRAME
+# ------------------------------------------------------------
+
+png(
+    "Three_Density_Plots_Comparison.png",
+    width = 2400,
+    height = 1200,
+    res = 200
+)
+
+par(
+    mfrow = c(1, 3),
+    mar = c(5, 4, 4, 1),
+    oma = c(0, 0, 4, 0)
+)
+
+# Plot 1: Before normalization
+plotDensities(
+    RG.raw,
+    main = "Before Normalization",
+    legend = FALSE
+)
+
+# Plot 2: After within-array normalization
+plotDensities(
+    MA,
+    main = "After Within-array\nNormalization",
+    legend = FALSE
+)
+
+# Plot 3: After between-array normalization
+plotDensities(
+    MA.q,
+    main = "After Between-array\nNormalization",
+    legend = FALSE
+)
+
+# Overall title
+mtext(
+    "Density Plots of Microarray Data",
+    side = 3,
+    outer = TRUE,
+    line = 1.5,
+    font = 2,
+    cex = 1.5
+)
+
+dev.off()
+
+par(mfrow = c(1, 1))
