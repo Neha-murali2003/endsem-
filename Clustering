@@ -1,0 +1,438 @@
+
+# ============================================================
+# PROJECT: K-MEANS CLUSTERING ANALYSIS
+# LANGUAGE: R
+# FILE FORMATS: CSV, TXT, TSV, DAT, XLSX, XLS
+# ============================================================
+
+# OBJECTIVES:
+# 1. Import and explore datasets
+# 2. Perform data preprocessing
+# 3. Standardize numerical variables
+# 4. Determine optimal K using Elbow method
+# 5. Determine optimal K using Silhouette method
+# 6. Perform K-means clustering
+# 7. Evaluate clustering performance
+# 8. Visualize clusters
+# 9. Export clustering results and plots
+
+
+# ============================================================
+# STEP 1: INSTALL REQUIRED PACKAGES
+# ============================================================
+
+packages <- c(
+  "tidyverse",
+  "factoextra",
+  "cluster",
+  "readxl"
+)
+
+new_packages <- packages[
+  !(packages %in% installed.packages()[, "Package"])
+]
+
+if (length(new_packages) > 0) {
+  install.packages(new_packages)
+}
+
+
+# ============================================================
+# STEP 2: LOAD REQUIRED PACKAGES
+# ============================================================
+
+library(tidyverse)
+library(factoextra)
+library(cluster)
+library(readxl)
+
+
+# ============================================================
+# STEP 3: IMPORT DATASET
+# ============================================================
+
+file_path <- file.choose()
+
+extension <- tolower(tools::file_ext(file_path))
+
+if (extension == "csv") {
+
+  data <- read.csv(file_path, header = TRUE)
+
+} else if (extension == "tsv") {
+
+  data <- read.delim(file_path, header = TRUE)
+
+} else if (extension %in% c("txt", "dat")) {
+
+  first_line <- readLines(file_path, n = 1, warn = FALSE)
+
+  if (grepl("\t", first_line)) {
+    separator <- "\t"
+  } else if (grepl(",", first_line)) {
+    separator <- ","
+  } else if (grepl(";", first_line)) {
+    separator <- ";"
+  } else {
+    separator <- ""
+  }
+
+  data <- read.table(
+    file_path,
+    header = TRUE,
+    sep = separator,
+    stringsAsFactors = FALSE
+  )
+
+} else if (extension %in% c("xlsx", "xls")) {
+
+  data <- read_excel(file_path)
+
+} else {
+
+  stop("Unsupported file format")
+
+}
+
+
+# ============================================================
+# STEP 4: EXPLORE DATASET
+# ============================================================
+
+head(data)
+tail(data)
+str(data)
+glimpse(data)
+summary(data)
+dim(data)
+colnames(data)
+
+
+# ============================================================
+# STEP 5: SELECT NUMERICAL VARIABLES
+# ============================================================
+
+df <- data %>%
+  select(where(is.numeric))
+
+# Remove identifier columns if present
+
+id_columns <- c(
+  "Sample_ID",
+  "ID",
+  "Student_ID",
+  "Patient_ID",
+  "Accession"
+)
+
+df <- df %>%
+  select(-any_of(id_columns))
+
+head(df)
+str(df)
+summary(df)
+
+
+# ============================================================
+# STEP 6: REMOVE MISSING VALUES
+# ============================================================
+
+valid_rows <- complete.cases(df)
+
+df <- df[valid_rows, , drop = FALSE]
+
+# Remove zero-variance variables
+
+keep_columns <- vapply(
+  df,
+  function(x) sd(x) > 0,
+  logical(1)
+)
+
+df <- df[, keep_columns, drop = FALSE]
+
+dim(df)
+summary(df)
+
+if (nrow(df) < 3 || ncol(df) < 2) {
+  stop("Insufficient numerical data for K-means clustering")
+}
+
+
+# ============================================================
+# STEP 7: STANDARDIZATION
+# ============================================================
+
+df_scaled <- scale(df)
+
+head(df_scaled)
+summary(df_scaled)
+
+
+# ============================================================
+# STEP 8: DETERMINE OPTIMAL NUMBER OF CLUSTERS
+# ============================================================
+
+k.max <- min(10, nrow(df_scaled) - 1)
+
+
+# ------------------------------------------------------------
+# A. ELBOW METHOD
+# ------------------------------------------------------------
+
+set.seed(123)
+
+elbow_plot <- fviz_nbclust(
+  df_scaled,
+  kmeans,
+  method = "wss",
+  k.max = k.max
+) +
+  ggtitle("Elbow Method")
+
+print(elbow_plot)
+
+
+# ------------------------------------------------------------
+# B. SILHOUETTE METHOD
+# ------------------------------------------------------------
+
+set.seed(123)
+
+silhouette_plot <- fviz_nbclust(
+  df_scaled,
+  kmeans,
+  method = "silhouette",
+  k.max = k.max
+) +
+  ggtitle("Silhouette Method")
+
+print(silhouette_plot)
+
+
+# ============================================================
+# STEP 9: APPLY K-MEANS CLUSTERING
+# ============================================================
+
+# Select optimal K after examining the plots
+
+k <- 3
+
+if (k < 2 || k >= nrow(df_scaled)) {
+  stop("Invalid number of clusters")
+}
+
+set.seed(123)
+
+km <- kmeans(
+  df_scaled,
+  centers = k,
+  nstart = 25
+)
+
+
+# ============================================================
+# STEP 10: DISPLAY CLUSTERING RESULTS
+# ============================================================
+
+print(km)
+
+
+# ============================================================
+# STEP 11: CLUSTER ASSIGNMENTS
+# ============================================================
+
+print(km$cluster)
+
+
+# ============================================================
+# STEP 12: CLUSTER CENTROIDS
+# ============================================================
+
+print(km$centers)
+
+
+# ============================================================
+# STEP 13: CLUSTER SIZES
+# ============================================================
+
+print(km$size)
+
+
+# ============================================================
+# STEP 14: WITHIN-CLUSTER SUM OF SQUARES
+# ============================================================
+
+print(km$withinss)
+
+print(km$tot.withinss)
+
+
+# ============================================================
+# STEP 15: BETWEEN-CLUSTER SUM OF SQUARES
+# ============================================================
+
+print(km$betweenss)
+
+
+# ============================================================
+# STEP 16: SILHOUETTE ANALYSIS
+# ============================================================
+
+distance_matrix <- dist(df_scaled)
+
+sil <- silhouette(
+  km$cluster,
+  distance_matrix
+)
+
+print(sil)
+
+silhouette_result <- fviz_silhouette(sil)
+
+print(silhouette_result)
+
+
+# ============================================================
+# STEP 17: VISUALIZE CLUSTERS
+# ============================================================
+
+cluster_plot <- fviz_cluster(
+  km,
+  data = df_scaled,
+  geom = "point",
+  ellipse.type = "convex",
+  ggtheme = theme_minimal()
+)
+
+print(cluster_plot)
+
+
+# ============================================================
+# STEP 18: ADD CLUSTER LABELS TO ORIGINAL DATASET
+# ============================================================
+
+data$Cluster <- NA_integer_
+
+data$Cluster[valid_rows] <- km$cluster
+
+head(data)
+
+
+# ============================================================
+# STEP 19: SAVE CLUSTERING RESULTS
+# ============================================================
+
+# Create results folder
+
+if (!dir.exists("results")) {
+  dir.create("results")
+}
+
+# Save clustered dataset
+
+write.csv(
+  data,
+  "results/Kmeans_Results.csv",
+  row.names = FALSE
+)
+
+# Save cluster centroids
+
+write.csv(
+  km$centers,
+  "results/Cluster_Centroids.csv"
+)
+
+
+# ============================================================
+# STEP 20: SAVE ALL PLOTS IN WORKING DIRECTORY
+# ============================================================
+
+# 1. Save Elbow Plot
+
+png(
+  "Elbow_Plot.png",
+  width = 1200,
+  height = 900,
+  res = 150
+)
+
+print(elbow_plot)
+dev.off()
+
+
+# 2. Save Silhouette Method Plot
+
+png(
+  "Silhouette_Method.png",
+  width = 1200,
+  height = 900,
+  res = 150
+)
+
+print(silhouette_plot)
+dev.off()
+
+
+# 3. Save Silhouette Analysis Plot
+
+png(
+  "Silhouette_Analysis.png",
+  width = 1200,
+  height = 900,
+  res = 150
+)
+
+print(silhouette_result)
+dev.off()
+
+
+# 4. Save Cluster Visualization
+
+png(
+  "Cluster_Visualization.png",
+  width = 1200,
+  height = 900,
+  res = 150
+)
+
+print(cluster_plot)
+dev.off()
+
+
+# ============================================================
+# STEP 21: FINAL OUTPUT
+# ============================================================
+
+cat("\nK-MEANS CLUSTERING COMPLETED SUCCESSFULLY!\n")
+
+cat("\nNumber of clusters:", k)
+
+cat("\nCluster sizes:\n")
+print(km$size)
+
+cat("\nCluster centres:\n")
+print(km$centers)
+
+cat("\nTotal within-cluster sum of squares:\n")
+print(km$tot.withinss)
+
+cat("\nBetween-cluster sum of squares:\n")
+print(km$betweenss)
+
+cat("\nAverage silhouette width:\n")
+print(mean(sil[, "sil_width"]))
+
+cat("\nResults saved in the results folder.\n")
+
+cat("\nPlots saved in the working directory:\n")
+print(list.files(pattern = "\\.png$"))
+
+cat("\nWorking directory:\n")
+print(getwd())
+
+
+# ============================================================
+# END OF K-MEANS CLUSTERING ANALYSIS
+# ============================================================
