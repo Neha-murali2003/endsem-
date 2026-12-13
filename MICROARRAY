@@ -1,8 +1,237 @@
 
+# ============================================================
+# EXPERIMENT 4: MICROARRAY DATA ANALYSIS USING LIMMA
+# ============================================================
+
+
 # ------------------------------------------------------------
-# PART K: THREE DENSITY PLOTS IN ONE FRAME
+# PART A: LOADING AND READING TARGET FILES
 # ------------------------------------------------------------
 
+# Load limma package
+library(limma)
+
+# Read target file
+targets <- readTargets("Targets.txt")
+
+# Display target information
+targets
+head(targets)
+
+
+# ------------------------------------------------------------
+# PART B: IMPORTING RAW MICROARRAY DATA
+# ------------------------------------------------------------
+
+# Read raw Agilent microarray data
+RG <- read.maimages(
+    targets$FileName,
+    source = "agilent"
+)
+
+# Display dimensions
+dim(RG)
+
+# View gene annotation
+head(RG$genes)
+
+# Preserve original raw data
+RG.raw <- RG
+
+
+# ------------------------------------------------------------
+# PART C: BACKGROUND CORRECTION AND WITHIN-ARRAY
+# NORMALIZATION
+# ------------------------------------------------------------
+
+# Apply normexp background correction
+RG.bc <- backgroundCorrect(
+    RG,
+    method = "normexp",
+    offset = 50
+)
+
+# Perform within-array LOESS normalization
+MA <- normalizeWithinArrays(
+    RG.bc,
+    method = "loess"
+)
+
+# Inspect data
+dim(MA)
+
+# Summary statistics of raw signal intensities
+summary(RG.raw$R)
+
+# MA plot for second array
+plotMD(
+    MA,
+    column = 2,
+    main = "MA Plot - Array 2"
+)
+
+# MA plots across multiple arrays
+plotMA3by2(MA)
+
+
+# ------------------------------------------------------------
+# PART D: BETWEEN-ARRAY NORMALIZATION
+# ------------------------------------------------------------
+
+# Perform quantile normalization
+MA.q <- normalizeBetweenArrays(
+    MA,
+    method = "quantile"
+)
+
+# Display normalized data
+MA.q
+
+
+# ------------------------------------------------------------
+# PART E: LINEAR MODELING AND EMPIRICAL BAYES ANALYSIS
+# ------------------------------------------------------------
+
+# Create design matrix using normal as reference
+design <- modelMatrix(
+    targets,
+    ref = "normal"
+)
+
+# Display design matrix
+design
+
+# Fit linear model
+fit <- lmFit(
+    MA.q,
+    design
+)
+
+# Apply empirical Bayes moderation
+eb <- eBayes(fit)
+
+# Extract top table
+tb <- topTable(
+    eb,
+    adjust.method = "BH"
+)
+
+# Extract results for all probes
+tt <- topTable(
+    eb,
+    number = Inf,
+    adjust.method = "BH"
+)
+
+# Display first few results
+head(tt)
+
+# Check dimensions
+dim(tt)
+
+# Display column names
+colnames(tt)
+
+
+# ------------------------------------------------------------
+# PART F: FILTERING SIGNIFICANT PROBES
+# ------------------------------------------------------------
+
+# Filter probes based on:
+# P-value <= 0.05
+# Absolute log fold change >= 0.5
+
+significant <- tt[
+    tt$P.Value <= 0.05 &
+    abs(tt$logFC) >= 0.5,
+]
+
+# Display significant probes
+head(significant)
+
+# Count significant probes
+nrow(significant)
+
+# Extract ProbeUID values
+selected_ids <- significant$ProbeUID
+
+# Check number of selected probes
+length(selected_ids)
+
+
+# ------------------------------------------------------------
+# PART G: EXTRACTING NORMALIZED EXPRESSION VALUES
+# ------------------------------------------------------------
+
+# Match selected probe IDs with annotation
+probe_index <- match(
+    selected_ids,
+    MA.q$genes$ProbeUID
+)
+
+# Remove unmatched probes
+probe_index <- probe_index[!is.na(probe_index)]
+
+# Count successfully matched probes
+length(probe_index)
+
+# Extract normalized expression values
+selectedProbes <- MA.q[probe_index, ]
+
+# Check dimensions
+dim(selectedProbes)
+
+# Combine annotation and expression values
+selected_data <- data.frame(
+    selectedProbes$genes,
+    selectedProbes$M,
+    check.names = FALSE
+)
+
+# Display selected data
+head(selected_data)
+
+
+# ------------------------------------------------------------
+# PART H: EXPORTING RESULTS
+# ------------------------------------------------------------
+
+# Export selected probes
+write.table(
+    selected_data,
+    "outputSelected.txt",
+    row.names = FALSE,
+    col.names = TRUE,
+    sep = "\t",
+    quote = FALSE
+)
+
+# Export complete differential expression results
+write.table(
+    tt,
+    "Differential_Expression_Results.txt",
+    row.names = FALSE,
+    col.names = TRUE,
+    sep = "\t",
+    quote = FALSE
+)
+
+# Export significant probes
+write.table(
+    significant,
+    "Significant_Probes.txt",
+    row.names = FALSE,
+    col.names = TRUE,
+    sep = "\t",
+    quote = FALSE
+)
+
+
+# ------------------------------------------------------------
+# PART I: THREE DENSITY PLOTS IN ONE FRAME
+# ------------------------------------------------------------
+
+# Save high-resolution density plot
 png(
     "Three_Density_Plots_Comparison.png",
     width = 2400,
@@ -10,6 +239,7 @@ png(
     res = 200
 )
 
+# Set plotting layout
 par(
     mfrow = c(1, 3),
     mar = c(5, 4, 4, 1),
@@ -37,7 +267,7 @@ plotDensities(
     legend = FALSE
 )
 
-# Overall title
+# Add overall title
 mtext(
     "Density Plots of Microarray Data",
     side = 3,
@@ -47,6 +277,100 @@ mtext(
     cex = 1.5
 )
 
+# Save and close figure
 dev.off()
 
+# Reset plotting layout
 par(mfrow = c(1, 1))
+
+
+# ------------------------------------------------------------
+# PART J: THREE BOXPLOTS IN ONE FRAME
+# ------------------------------------------------------------
+
+# Save high-resolution boxplot
+png(
+    "Three_Boxplots_Comparison.png",
+    width = 2400,
+    height = 1200,
+    res = 200
+)
+
+# Set plotting layout
+par(
+    mfrow = c(1, 3),
+    mar = c(5, 4, 4, 1),
+    oma = c(0, 0, 4, 0)
+)
+
+# Plot 1: Before normalization
+boxplot(
+    RG.raw$R,
+    main = "Before Normalization",
+    xlab = "Samples",
+    ylab = "Signal Intensity",
+    las = 2,
+    outline = FALSE
+)
+
+# Plot 2: After within-array normalization
+boxplot(
+    MA$M,
+    main = "After Within-array\nNormalization",
+    xlab = "Samples",
+    ylab = "M-values",
+    las = 2,
+    outline = FALSE
+)
+
+# Plot 3: After between-array normalization
+boxplot(
+    MA.q$M,
+    main = "After Between-array\nNormalization",
+    xlab = "Samples",
+    ylab = "M-values",
+    las = 2,
+    outline = FALSE
+)
+
+# Add overall title
+mtext(
+    "Boxplots of Microarray Data",
+    side = 3,
+    outer = TRUE,
+    line = 1.5,
+    font = 2,
+    cex = 1.5
+)
+
+# Save and close figure
+dev.off()
+
+# Reset plotting layout
+par(mfrow = c(1, 1))
+
+
+# ------------------------------------------------------------
+# PART K: VERIFY OUTPUT FILES
+# ------------------------------------------------------------
+
+# Verify text output files
+file.exists("outputSelected.txt")
+
+file.exists("Differential_Expression_Results.txt")
+
+file.exists("Significant_Probes.txt")
+
+# Verify density plot
+file.exists("Three_Density_Plots_Comparison.png")
+
+# Verify boxplot
+file.exists("Three_Boxplots_Comparison.png")
+
+# Display all files in working directory
+list.files()
+
+
+# ============================================================
+# END OF EXPERIMENT 4
+# ============================================================
