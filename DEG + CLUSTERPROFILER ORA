@@ -1,14 +1,21 @@
 
 # ============================================================
 # EXPERIMENT:
-# DIFFERENTIAL GENE EXPRESSION USING edgeR
-# GO ORA + KEGG ORA + REACTOME ORA
+# DIFFERENTIAL GENE EXPRESSION AND ORA
+#
+# 1. edgeR Differential Expression Analysis
+# 2. DEG Filtering
+# 3. Gene ID Conversion
+# 4. GO ORA
+# 5. KEGG ORA
+# 6. Reactome ORA
 #
 # ORGANISM: HUMAN
 # COMPARISON: CONTROL vs TREATED
 #
-# INPUT FORMATS:
-# CSV, TXT, TSV, DAT, XLSX, XLS
+# DEG CRITERIA:
+# Adjusted P-value <= 0.05
+# log2FC <= -2 OR log2FC >= 2
 # ============================================================
 
 
@@ -54,15 +61,19 @@ library(ReactomePA)
 # STEP 2: SET ANALYSIS PARAMETERS
 # ============================================================
 
-# Gene identifier type:
-# SYMBOL, ENTREZID or ENSEMBL
-
 gene_id_type <- "SYMBOL"
 
-# DEG filtering thresholds
+# DEG reporting criteria
 
 logFC_cutoff <- 2
-FDR_cutoff <- 0.05
+adj_pvalue_cutoff <- 0.05
+
+# ORA parameters
+
+ora_pvalue_cutoff <- 1
+ora_qvalue_cutoff <- 1
+
+show_categories <- 15
 
 
 # ============================================================
@@ -91,8 +102,7 @@ read_input_file <- function(file) {
       data <- read.delim(
         file,
         header = TRUE,
-        check.names = FALSE,
-        stringsAsFactors = FALSE
+        check.names = FALSE
       )
 
     } else if (grepl(";", first_line)) {
@@ -100,8 +110,7 @@ read_input_file <- function(file) {
       data <- read.csv2(
         file,
         header = TRUE,
-        check.names = FALSE,
-        stringsAsFactors = FALSE
+        check.names = FALSE
       )
 
     } else if (grepl(",", first_line)) {
@@ -109,8 +118,7 @@ read_input_file <- function(file) {
       data <- read.csv(
         file,
         header = TRUE,
-        check.names = FALSE,
-        stringsAsFactors = FALSE
+        check.names = FALSE
       )
 
     } else {
@@ -119,16 +127,13 @@ read_input_file <- function(file) {
         file,
         header = TRUE,
         sep = "",
-        check.names = FALSE,
-        stringsAsFactors = FALSE
+        check.names = FALSE
       )
     }
 
   } else if (ext %in% c("xlsx", "xls")) {
 
-    data <- as.data.frame(
-      readxl::read_excel(file)
-    )
+    data <- as.data.frame(readxl::read_excel(file))
 
   } else {
 
@@ -149,60 +154,35 @@ count_file <- file.choose()
 
 count_df <- read_input_file(count_file)
 
-if (ncol(count_df) < 2) {
+if (ncol(count_df) < 2)
   stop("Count matrix needs gene IDs and sample columns.")
-}
 
-# Extract gene identifiers
-
-gene_ids <- trimws(
-  as.character(count_df[[1]])
-)
-
-# Remove missing gene IDs
+gene_ids <- trimws(as.character(count_df[[1]]))
 
 valid_rows <- !is.na(gene_ids) & gene_ids != ""
 
 gene_ids <- gene_ids[valid_rows]
 
-count_df <- count_df[
-  valid_rows,
-  ,
-  drop = FALSE
-]
+count_df <- count_df[valid_rows, , drop = FALSE]
 
-# Extract sample columns
-
-count_values <- count_df[
-  ,
-  -1,
-  drop = FALSE
-]
-
-# Convert count columns to numeric
+count_values <- count_df[, -1, drop = FALSE]
 
 count_values[] <- lapply(
   count_values,
-  function(x) suppressWarnings(
-    as.numeric(as.character(x))
-  )
+  function(x) suppressWarnings(as.numeric(as.character(x)))
 )
 
 count_matrix <- as.matrix(count_values)
 
-if (nrow(count_matrix) != length(gene_ids)) {
-  stop("Gene ID count does not match count matrix rows.")
-}
+if (anyNA(count_matrix))
+  stop("Missing or non-numeric count values.")
 
 rownames(count_matrix) <- gene_ids
 
-colnames(count_matrix) <- trimws(
-  colnames(count_matrix)
-)
+colnames(count_matrix) <- trimws(colnames(count_matrix))
 
-if (anyDuplicated(colnames(count_matrix))) {
-  stop("Duplicate sample names in count matrix.")
-}
+if (anyDuplicated(colnames(count_matrix)))
+  stop("Duplicate sample names.")
 
 print(head(count_matrix))
 print(dim(count_matrix))
@@ -218,23 +198,14 @@ metadata_file <- file.choose()
 
 metadata <- read_input_file(metadata_file)
 
-colnames(metadata) <- trimws(
-  colnames(metadata)
-)
+colnames(metadata) <- trimws(colnames(metadata))
 
-if (!all(c("SampleID", "Treatment") %in% colnames(metadata))) {
+if (!all(c("SampleID", "Treatment") %in% colnames(metadata)))
   stop("Metadata must contain SampleID and Treatment columns.")
-}
 
-metadata$SampleID <- trimws(
-  as.character(metadata$SampleID)
-)
+metadata$SampleID <- trimws(as.character(metadata$SampleID))
 
-metadata$Treatment <- trimws(
-  as.character(metadata$Treatment)
-)
-
-print(head(metadata))
+metadata$Treatment <- trimws(as.character(metadata$Treatment))
 
 
 # ============================================================
@@ -242,32 +213,14 @@ print(head(metadata))
 # ============================================================
 
 if (anyNA(metadata$SampleID) ||
-    any(metadata$SampleID == "")) {
+    any(metadata$SampleID == ""))
   stop("Missing SampleID values.")
-}
 
-if (anyDuplicated(metadata$SampleID)) {
+if (anyDuplicated(metadata$SampleID))
   stop("Duplicate SampleID values.")
-}
 
-if (!setequal(colnames(count_matrix), metadata$SampleID)) {
-
-  cat("Count matrix samples:\n")
-  print(colnames(count_matrix))
-
-  cat("Metadata samples:\n")
-  print(metadata$SampleID)
-
-  cat("Missing from metadata:\n")
-  print(setdiff(colnames(count_matrix), metadata$SampleID))
-
-  cat("Missing from count matrix:\n")
-  print(setdiff(metadata$SampleID, colnames(count_matrix)))
-
+if (!setequal(colnames(count_matrix), metadata$SampleID))
   stop("Sample names do not match.")
-}
-
-# Reorder metadata according to count matrix
 
 metadata <- metadata[
   match(colnames(count_matrix), metadata$SampleID),
@@ -275,11 +228,7 @@ metadata <- metadata[
   drop = FALSE
 ]
 
-stopifnot(
-  identical(colnames(count_matrix), metadata$SampleID)
-)
-
-# Standardize treatment names
+stopifnot(identical(colnames(count_matrix), metadata$SampleID))
 
 metadata$Treatment <- tolower(metadata$Treatment)
 
@@ -291,29 +240,23 @@ metadata$Treatment <- factor(
   levels = c("Control", "Treated")
 )
 
-if (anyNA(metadata$Treatment)) {
+if (anyNA(metadata$Treatment))
   stop("Treatment must contain Control and Treated.")
-}
 
 print(table(metadata$Treatment))
 
-if (any(table(metadata$Treatment) < 2)) {
+if (any(table(metadata$Treatment) < 2))
   stop("At least two biological replicates per group are required.")
-}
 
 
 # ============================================================
-# STEP 7: VALIDATE GENE IDENTIFIERS AND COUNTS
+# STEP 7: VALIDATE GENE IDS AND COUNTS
 # ============================================================
 
-if (!gene_id_type %in% c("SYMBOL", "ENTREZID", "ENSEMBL")) {
+if (!gene_id_type %in% c("SYMBOL", "ENTREZID", "ENSEMBL"))
   stop("Invalid gene identifier type.")
-}
-
-# Remove Ensembl version suffix
 
 if (gene_id_type == "ENSEMBL") {
-
   rownames(count_matrix) <- sub(
     "\\.[0-9]+$",
     "",
@@ -321,10 +264,7 @@ if (gene_id_type == "ENSEMBL") {
   )
 }
 
-# Combine duplicated gene IDs
-
 if (anyDuplicated(rownames(count_matrix))) {
-
   count_matrix <- rowsum(
     count_matrix,
     group = rownames(count_matrix),
@@ -332,17 +272,13 @@ if (anyDuplicated(rownames(count_matrix))) {
   )
 }
 
-# Validate count matrix
-
 if (anyNA(count_matrix) ||
     any(!is.finite(count_matrix)) ||
-    any(count_matrix < 0)) {
-  stop("Count matrix contains invalid values.")
-}
+    any(count_matrix < 0))
+  stop("Invalid count values.")
 
-if (any(abs(count_matrix - round(count_matrix)) > 1e-8)) {
-  stop("Raw integer counts are required. Do not use TPM or FPKM.")
-}
+if (any(abs(count_matrix - round(count_matrix)) > 1e-8))
+  stop("Raw integer counts required. Do not use TPM or FPKM.")
 
 count_matrix <- round(count_matrix)
 
@@ -373,8 +309,6 @@ dge <- DGEList(
   counts = count_matrix,
   group = metadata$Treatment
 )
-
-dge
 
 
 # ============================================================
@@ -423,10 +357,7 @@ print(design)
 # STEP 13: ESTIMATE DISPERSION
 # ============================================================
 
-dge <- estimateDisp(
-  dge,
-  design
-)
+dge <- estimateDisp(dge, design)
 
 plotBCV(dge)
 
@@ -451,8 +382,6 @@ qlf <- glmQLFTest(
   coef = "TreatmentTreated"
 )
 
-topTags(qlf)
-
 
 # ============================================================
 # STEP 16: EXTRACT ALL DEG RESULTS
@@ -465,6 +394,10 @@ deg_all <- topTags(
 
 deg_all$GeneID <- rownames(deg_all)
 
+# edgeR FDR is BH-adjusted P-value
+
+deg_all$Adjusted.P.Value <- deg_all$FDR
+
 write.csv(
   deg_all,
   file.path(out_dir, "All_DEG_Results.csv"),
@@ -474,20 +407,18 @@ write.csv(
 
 # ============================================================
 # STEP 17: FILTER SIGNIFICANT DEGs
-# CRITERIA:
-# FDR <= 0.05
-# logFC <= -2 OR logFC >= 2
+#
+# Adjusted P-value <= 0.05
+# log2FC <= -2 OR log2FC >= 2
 # ============================================================
 
 sig_deg <- deg_all[
-  deg_all$FDR <= FDR_cutoff &
-    (deg_all$logFC <= -logFC_cutoff |
-     deg_all$logFC >= logFC_cutoff),
+  !is.na(deg_all$Adjusted.P.Value) &
+    deg_all$Adjusted.P.Value <= adj_pvalue_cutoff &
+    abs(deg_all$logFC) >= logFC_cutoff,
   ,
   drop = FALSE
 ]
-
-# Save all significant DEGs
 
 write.csv(
   sig_deg,
@@ -495,7 +426,7 @@ write.csv(
   row.names = FALSE
 )
 
-# Separate upregulated genes
+# Upregulated genes
 
 upregulated <- sig_deg[
   sig_deg$logFC >= logFC_cutoff,
@@ -503,7 +434,7 @@ upregulated <- sig_deg[
   drop = FALSE
 ]
 
-# Separate downregulated genes
+# Downregulated genes
 
 downregulated <- sig_deg[
   sig_deg$logFC <= -logFC_cutoff,
@@ -511,15 +442,11 @@ downregulated <- sig_deg[
   drop = FALSE
 ]
 
-# Save upregulated genes
-
 write.csv(
   upregulated,
   file.path(out_dir, "Upregulated_DEGs.csv"),
   row.names = FALSE
 )
-
-# Save downregulated genes
 
 write.csv(
   downregulated,
@@ -531,51 +458,41 @@ cat("Total significant DEGs:", nrow(sig_deg), "\n")
 cat("Upregulated genes:", nrow(upregulated), "\n")
 cat("Downregulated genes:", nrow(downregulated), "\n")
 
-if (nrow(sig_deg) == 0) {
+if (nrow(sig_deg) == 0)
   stop("No significant DEGs found. Check thresholds.")
-}
 
 
 # ============================================================
-# STEP 18: CONVERT GENE IDs TO ENTREZ IDs
+# STEP 18: CONVERT GENE IDS TO ENTREZ IDs
 # ============================================================
 
-if (gene_id_type == "ENTREZID") {
+convert_to_entrez <- function(ids, id_type) {
 
-  deg_entrez <- as.character(sig_deg$GeneID)
+  ids <- unique(as.character(ids))
+  ids <- ids[!is.na(ids) & ids != ""]
 
-  universe_entrez <- as.character(rownames(dge))
+  if (id_type == "ENTREZID")
+    return(unique(ids))
 
-} else {
-
-  # Convert significant DEG identifiers
-
-  deg_map <- bitr(
-    unique(sig_deg$GeneID),
-    fromType = gene_id_type,
+  mapping <- bitr(
+    ids,
+    fromType = id_type,
     toType = "ENTREZID",
     OrgDb = org.Hs.eg.db
   )
 
-  # Convert all tested background genes
-
-  universe_map <- bitr(
-    unique(rownames(dge)),
-    fromType = gene_id_type,
-    toType = "ENTREZID",
-    OrgDb = org.Hs.eg.db
-  )
-
-  deg_entrez <- unique(
-    na.omit(deg_map$ENTREZID)
-  )
-
-  universe_entrez <- unique(
-    na.omit(universe_map$ENTREZID)
-  )
+  unique(na.omit(as.character(mapping$ENTREZID)))
 }
 
-# Retain DEG IDs present in background
+deg_entrez <- convert_to_entrez(
+  sig_deg$GeneID,
+  gene_id_type
+)
+
+universe_entrez <- convert_to_entrez(
+  rownames(dge),
+  gene_id_type
+)
 
 deg_entrez <- intersect(
   deg_entrez,
@@ -586,16 +503,24 @@ cat("DEG Entrez IDs:", length(deg_entrez), "\n")
 cat("Background Entrez IDs:", length(universe_entrez), "\n")
 
 if (length(deg_entrez) == 0 ||
-    length(universe_entrez) == 0) {
-  stop("Insufficient Entrez IDs for enrichment.")
-}
+    length(universe_entrez) == 0)
+  stop("Insufficient Entrez IDs for ORA.")
+
+write.csv(
+  data.frame(ENTREZID = deg_entrez),
+  file.path(out_dir, "ORA_DEG_Entrez_IDs.csv"),
+  row.names = FALSE
+)
 
 
 # ============================================================
-# STEP 19: ENRICHMENT RESULT AND PLOT FUNCTION
+# STEP 19: ORA RESULT AND PLOT FUNCTION
 # ============================================================
 
 save_ora_results <- function(enrich_obj, prefix, title_base) {
+
+  if (is.null(enrich_obj))
+    return(invisible(NULL))
 
   result_df <- as.data.frame(enrich_obj)
 
@@ -603,26 +528,56 @@ save_ora_results <- function(enrich_obj, prefix, title_base) {
     result_df,
     file.path(
       out_dir,
-      paste0(prefix, "_ORA_Results.csv")
+      paste0(prefix, "_ORA_All_Results.csv")
     ),
     row.names = FALSE
   )
 
   if (nrow(result_df) == 0) {
-    message("No significant terms found for ", prefix)
+    message("No enriched terms found for ", prefix)
     return(invisible(NULL))
   }
 
+  significant_df <- result_df[
+    !is.na(result_df$p.adjust) &
+      result_df$p.adjust <= adj_pvalue_cutoff,
+    ,
+    drop = FALSE
+  ]
+
+  write.csv(
+    significant_df,
+    file.path(
+      out_dir,
+      paste0(prefix, "_ORA_Significant_Results.csv")
+    ),
+    row.names = FALSE
+  )
+
+  cat(prefix, "significant terms:", nrow(significant_df), "\n")
+
+  if (nrow(significant_df) == 0)
+    return(invisible(NULL))
+
+  enrich_sig <- enrich_obj
+
+  enrich_sig@result <- enrich_sig@result[
+    !is.na(enrich_sig@result$p.adjust) &
+      enrich_sig@result$p.adjust <= adj_pvalue_cutoff,
+    ,
+    drop = FALSE
+  ]
+
   p_bar <- barplot(
-    enrich_obj,
-    showCategory = 10,
+    enrich_sig,
+    showCategory = show_categories,
     title = paste(title_base, "Barplot")
   ) +
     theme_minimal()
 
   p_dot <- dotplot(
-    enrich_obj,
-    showCategory = 10,
+    enrich_sig,
+    showCategory = show_categories,
     title = paste(title_base, "Dotplot")
   ) +
     theme_minimal()
@@ -659,8 +614,8 @@ go_ora <- enrichGO(
   keyType = "ENTREZID",
   ont = "ALL",
   pAdjustMethod = "BH",
-  pvalueCutoff = 0.05,
-  qvalueCutoff = 0.20,
+  pvalueCutoff = ora_pvalue_cutoff,
+  qvalueCutoff = ora_qvalue_cutoff,
   readable = TRUE
 )
 
@@ -681,7 +636,7 @@ kegg_ora <- enrichKEGG(
   organism = "hsa",
   keyType = "ncbi-geneid",
   pAdjustMethod = "BH",
-  pvalueCutoff = 0.05
+  pvalueCutoff = ora_pvalue_cutoff
 )
 
 save_ora_results(
@@ -700,7 +655,7 @@ reactome_ora <- enrichPathway(
   universe = universe_entrez,
   organism = "human",
   pAdjustMethod = "BH",
-  pvalueCutoff = 0.05,
+  pvalueCutoff = ora_pvalue_cutoff,
   readable = TRUE
 )
 
@@ -715,17 +670,32 @@ save_ora_results(
 # STEP 23: FINAL SUMMARY
 # ============================================================
 
-cat("\n========== ANALYSIS COMPLETED ==========\n")
+get_result_count <- function(x) {
+
+  if (is.null(x))
+    return(0)
+
+  result_df <- as.data.frame(x)
+
+  if (nrow(result_df) == 0)
+    return(0)
+
+  sum(
+    !is.na(result_df$p.adjust) &
+      result_df$p.adjust <= adj_pvalue_cutoff
+  )
+}
+
+cat("\n========== ORA ANALYSIS COMPLETED ==========\n")
 
 cat("Genes tested:", nrow(dge), "\n")
 cat("Significant DEGs:", nrow(sig_deg), "\n")
 cat("Upregulated genes:", nrow(upregulated), "\n")
 cat("Downregulated genes:", nrow(downregulated), "\n")
-cat("Mapped Entrez IDs:", length(deg_entrez), "\n")
 
-cat("GO ORA terms:", nrow(as.data.frame(go_ora)), "\n")
-cat("KEGG ORA pathways:", nrow(as.data.frame(kegg_ora)), "\n")
-cat("Reactome ORA pathways:", nrow(as.data.frame(reactome_ora)), "\n")
+cat("GO ORA terms:", get_result_count(go_ora), "\n")
+cat("KEGG ORA pathways:", get_result_count(kegg_ora), "\n")
+cat("Reactome ORA pathways:", get_result_count(reactome_ora), "\n")
 
 cat("\nAll files saved in:\n")
 cat(out_dir, "\n")
