@@ -1,0 +1,794 @@
+
+# ============================================================
+# EXPERIMENT:
+# DIFFERENTIAL GENE EXPRESSION AND GSEA
+#
+# 1. edgeR Differential Expression Analysis
+# 2. DEG Reporting
+# 3. Gene ID Conversion
+# 4. Ranked Gene List Preparation
+# 5. GO GSEA
+# 6. KEGG GSEA
+# 7. Reactome GSEA
+#
+# ORGANISM: HUMAN
+# COMPARISON: CONTROL vs TREATED
+#
+# DEG CRITERIA:
+# Adjusted P-value <= 0.05
+# log2FC <= -2 OR log2FC >= 2
+# ============================================================
+
+
+# ============================================================
+# STEP 1: INSTALL AND LOAD PACKAGES
+# ============================================================
+
+if (!requireNamespace("BiocManager", quietly = TRUE))
+  install.packages("BiocManager")
+
+if (!requireNamespace("readxl", quietly = TRUE))
+  install.packages("readxl")
+
+if (!requireNamespace("ggplot2", quietly = TRUE))
+  install.packages("ggplot2")
+
+bioc_pkgs <- c(
+  "edgeR",
+  "limma",
+  "clusterProfiler",
+  "org.Hs.eg.db",
+  "enrichplot",
+  "ReactomePA"
+)
+
+for (pkg in bioc_pkgs) {
+  if (!requireNamespace(pkg, quietly = TRUE)) {
+    BiocManager::install(pkg, ask = FALSE, update = FALSE)
+  }
+}
+
+library(edgeR)
+library(limma)
+library(readxl)
+library(ggplot2)
+library(clusterProfiler)
+library(org.Hs.eg.db)
+library(enrichplot)
+library(ReactomePA)
+
+
+# ============================================================
+# STEP 2: SET ANALYSIS PARAMETERS
+# ============================================================
+
+gene_id_type <- "SYMBOL"
+
+# DEG reporting criteria
+
+logFC_cutoff <- 2
+adj_pvalue_cutoff <- 0.05
+
+# GSEA parameters
+
+gsea_pvalue_cutoff <- 1
+
+minGSSize <- 10
+maxGSSize <- 500
+
+show_categories <- 15
+
+
+# ============================================================
+# STEP 3: UNIVERSAL FILE IMPORT FUNCTION
+# ============================================================
+
+read_input_file <- function(file) {
+
+  ext <- tolower(tools::file_ext(file))
+
+  if (ext == "csv") {
+
+    data <- read.csv(
+      file,
+      header = TRUE,
+      check.names = FALSE,
+      stringsAsFactors = FALSE
+    )
+
+  } else if (ext %in% c("txt", "tsv", "dat")) {
+
+    first_line <- readLines(file, n = 1, warn = FALSE)
+
+    if (grepl("\t", first_line)) {
+
+      data <- read.delim(
+        file,
+        header = TRUE,
+        check.names = FALSE
+      )
+
+    } else if (grepl(";", first_line)) {
+
+      data <- read.csv2(
+        file,
+        header = TRUE,
+        check.names = FALSE
+      )
+
+    } else if (grepl(",", first_line)) {
+
+      data <- read.csv(
+        file,
+        header = TRUE,
+        check.names = FALSE
+      )
+
+    } else {
+
+      data <- read.table(
+        file,
+        header = TRUE,
+        sep = "",
+        check.names = FALSE
+      )
+    }
+
+  } else if (ext %in% c("xlsx", "xls")) {
+
+    data <- as.data.frame(readxl::read_excel(file))
+
+  } else {
+
+    stop("Unsupported file format.")
+  }
+
+  as.data.frame(data, check.names = FALSE)
+}
+
+
+# ============================================================
+# STEP 4: IMPORT COUNT MATRIX
+# ============================================================
+
+cat("Select gene expression count matrix:\n")
+
+count_file <- file.choose()
+
+count_df <- read_input_file(count_file)
+
+if (ncol(count_df) < 2)
+  stop("Count matrix needs gene IDs and sample columns.")
+
+gene_ids <- trimws(as.character(count_df[[1]]))
+
+valid_rows <- !is.na(gene_ids) & gene_ids != ""
+
+gene_ids <- gene_ids[valid_rows]
+
+count_df <- count_df[valid_rows, , drop = FALSE]
+
+count_values <- count_df[, -1, drop = FALSE]
+
+count_values[] <- lapply(
+  count_values,
+  function(x) suppressWarnings(as.numeric(as.character(x)))
+)
+
+count_matrix <- as.matrix(count_values)
+
+if (anyNA(count_matrix))
+  stop("Missing or non-numeric count values.")
+
+rownames(count_matrix) <- gene_ids
+
+colnames(count_matrix) <- trimws(colnames(count_matrix))
+
+if (anyDuplicated(colnames(count_matrix)))
+  stop("Duplicate sample names.")
+
+print(head(count_matrix))
+print(dim(count_matrix))
+
+
+# ============================================================
+# STEP 5: IMPORT SAMPLE METADATA
+# ============================================================
+
+cat("Select sample metadata file:\n")
+
+metadata_file <- file.choose()
+
+metadata <- read_input_file(metadata_file)
+
+colnames(metadata) <- trimws(colnames(metadata))
+
+if (!all(c("SampleID", "Treatment") %in% colnames(metadata)))
+  stop("Metadata must contain SampleID and Treatment columns.")
+
+metadata$SampleID <- trimws(as.character(metadata$SampleID))
+
+metadata$Treatment <- trimws(as.character(metadata$Treatment))
+
+
+# ============================================================
+# STEP 6: MATCH SAMPLE NAMES
+# ============================================================
+
+if (anyNA(metadata$SampleID) ||
+    any(metadata$SampleID == ""))
+  stop("Missing SampleID values.")
+
+if (anyDuplicated(metadata$SampleID))
+  stop("Duplicate SampleID values.")
+
+if (!setequal(colnames(count_matrix), metadata$SampleID))
+  stop("Sample names do not match.")
+
+metadata <- metadata[
+  match(colnames(count_matrix), metadata$SampleID),
+  ,
+  drop = FALSE
+]
+
+stopifnot(identical(colnames(count_matrix), metadata$SampleID))
+
+metadata$Treatment <- tolower(metadata$Treatment)
+
+metadata$Treatment[metadata$Treatment == "control"] <- "Control"
+metadata$Treatment[metadata$Treatment == "treated"] <- "Treated"
+
+metadata$Treatment <- factor(
+  metadata$Treatment,
+  levels = c("Control", "Treated")
+)
+
+if (anyNA(metadata$Treatment))
+  stop("Treatment must contain Control and Treated.")
+
+print(table(metadata$Treatment))
+
+if (any(table(metadata$Treatment) < 2))
+  stop("At least two biological replicates per group are required.")
+
+
+# ============================================================
+# STEP 7: VALIDATE GENE IDS AND COUNTS
+# ============================================================
+
+if (!gene_id_type %in% c("SYMBOL", "ENTREZID", "ENSEMBL"))
+  stop("Invalid gene identifier type.")
+
+if (gene_id_type == "ENSEMBL") {
+  rownames(count_matrix) <- sub(
+    "\\.[0-9]+$",
+    "",
+    rownames(count_matrix)
+  )
+}
+
+if (anyDuplicated(rownames(count_matrix))) {
+  count_matrix <- rowsum(
+    count_matrix,
+    group = rownames(count_matrix),
+    reorder = FALSE
+  )
+}
+
+if (anyNA(count_matrix) ||
+    any(!is.finite(count_matrix)) ||
+    any(count_matrix < 0))
+  stop("Invalid count values.")
+
+if (any(abs(count_matrix - round(count_matrix)) > 1e-8))
+  stop("Raw integer counts required. Do not use TPM or FPKM.")
+
+count_matrix <- round(count_matrix)
+
+storage.mode(count_matrix) <- "integer"
+
+
+# ============================================================
+# STEP 8: CREATE OUTPUT FOLDER
+# ============================================================
+
+out_dir <- file.path(
+  dirname(count_file),
+  "edgeR_GSEA_Results"
+)
+
+dir.create(
+  out_dir,
+  showWarnings = FALSE,
+  recursive = TRUE
+)
+
+
+# ============================================================
+# STEP 9: CREATE DGEList OBJECT
+# ============================================================
+
+dge <- DGEList(
+  counts = count_matrix,
+  group = metadata$Treatment
+)
+
+
+# ============================================================
+# STEP 10: FILTER LOWLY EXPRESSED GENES
+# ============================================================
+
+keep <- filterByExpr(
+  dge,
+  group = metadata$Treatment
+)
+
+dge <- dge[
+  keep,
+  ,
+  keep.lib.sizes = FALSE
+]
+
+cat("Genes retained:", nrow(dge), "\n")
+
+
+# ============================================================
+# STEP 11: TMM NORMALIZATION
+# ============================================================
+
+dge <- calcNormFactors(
+  dge,
+  method = "TMM"
+)
+
+dge$samples
+
+
+# ============================================================
+# STEP 12: CREATE DESIGN MATRIX
+# ============================================================
+
+design <- model.matrix(
+  ~ Treatment,
+  data = metadata
+)
+
+print(design)
+
+
+# ============================================================
+# STEP 13: ESTIMATE DISPERSION
+# ============================================================
+
+dge <- estimateDisp(dge, design)
+
+plotBCV(dge)
+
+
+# ============================================================
+# STEP 14: FIT QUASI-LIKELIHOOD MODEL
+# ============================================================
+
+fit <- glmQLFit(
+  dge,
+  design,
+  robust = TRUE
+)
+
+
+# ============================================================
+# STEP 15: DIFFERENTIAL EXPRESSION TEST
+# ============================================================
+
+qlf <- glmQLFTest(
+  fit,
+  coef = "TreatmentTreated"
+)
+
+
+# ============================================================
+# STEP 16: EXTRACT ALL DEG RESULTS
+# ============================================================
+
+deg_all <- topTags(
+  qlf,
+  n = Inf
+)$table
+
+deg_all$GeneID <- rownames(deg_all)
+
+# Rename adjusted P-value for reporting
+
+deg_all$Adjusted.P.Value <- deg_all$FDR
+
+write.csv(
+  deg_all,
+  file.path(out_dir, "All_DEG_Results.csv"),
+  row.names = FALSE
+)
+
+
+# ============================================================
+# STEP 17: FILTER SIGNIFICANT DEGs
+#
+# Adjusted P-value <= 0.05
+# log2FC <= -2 OR log2FC >= 2
+# ============================================================
+
+sig_deg <- deg_all[
+  !is.na(deg_all$Adjusted.P.Value) &
+    deg_all$Adjusted.P.Value <= adj_pvalue_cutoff &
+    abs(deg_all$logFC) >= logFC_cutoff,
+  ,
+  drop = FALSE
+]
+
+upregulated <- sig_deg[
+  sig_deg$logFC >= logFC_cutoff,
+  ,
+  drop = FALSE
+]
+
+downregulated <- sig_deg[
+  sig_deg$logFC <= -logFC_cutoff,
+  ,
+  drop = FALSE
+]
+
+write.csv(
+  sig_deg,
+  file.path(out_dir, "Significant_DEGs.csv"),
+  row.names = FALSE
+)
+
+write.csv(
+  upregulated,
+  file.path(out_dir, "Upregulated_DEGs.csv"),
+  row.names = FALSE
+)
+
+write.csv(
+  downregulated,
+  file.path(out_dir, "Downregulated_DEGs.csv"),
+  row.names = FALSE
+)
+
+cat("Total significant DEGs:", nrow(sig_deg), "\n")
+cat("Upregulated genes:", nrow(upregulated), "\n")
+cat("Downregulated genes:", nrow(downregulated), "\n")
+
+
+# ============================================================
+# STEP 18: PREPARE RANKING SCORES
+#
+# USE ALL TESTED GENES
+# DO NOT FILTER BY DEG CRITERIA
+# ============================================================
+
+ranked_df <- deg_all
+
+# Signed square root of F-statistic
+
+ranked_df$RankScore <- sign(ranked_df$logFC) *
+  sqrt(ranked_df$F)
+
+ranked_df <- ranked_df[
+  !is.na(ranked_df$GeneID) &
+    ranked_df$GeneID != "" &
+    is.finite(ranked_df$RankScore),
+  ,
+  drop = FALSE
+]
+
+cat("Genes available for ranking:", nrow(ranked_df), "\n")
+
+
+# ============================================================
+# STEP 19: CONVERT GENE IDS TO ENTREZ IDs
+# ============================================================
+
+if (gene_id_type == "ENTREZID") {
+
+  ranked_map <- data.frame(
+    ENTREZID = as.character(ranked_df$GeneID),
+    RankScore = ranked_df$RankScore,
+    stringsAsFactors = FALSE
+  )
+
+} else {
+
+  gene_mapping <- bitr(
+    unique(as.character(ranked_df$GeneID)),
+    fromType = gene_id_type,
+    toType = "ENTREZID",
+    OrgDb = org.Hs.eg.db
+  )
+
+  gene_mapping <- as.data.frame(gene_mapping)
+
+  ranked_map <- data.frame(
+    GeneID = as.character(gene_mapping[[gene_id_type]]),
+    ENTREZID = as.character(gene_mapping$ENTREZID),
+    stringsAsFactors = FALSE
+  )
+
+  rank_index <- match(
+    ranked_map$GeneID,
+    as.character(ranked_df$GeneID)
+  )
+
+  ranked_map$RankScore <- ranked_df$RankScore[rank_index]
+}
+
+# Remove missing IDs and invalid scores
+
+ranked_map <- ranked_map[
+  !is.na(ranked_map$ENTREZID) &
+    ranked_map$ENTREZID != "" &
+    !is.na(ranked_map$RankScore) &
+    is.finite(ranked_map$RankScore),
+  ,
+  drop = FALSE
+]
+
+# Remove duplicate Entrez IDs
+
+ranked_map <- ranked_map[
+  order(abs(ranked_map$RankScore), decreasing = TRUE),
+  ,
+  drop = FALSE
+]
+
+ranked_map <- ranked_map[
+  !duplicated(ranked_map$ENTREZID),
+  ,
+  drop = FALSE
+]
+
+if (nrow(ranked_map) == 0)
+  stop("No genes could be mapped for GSEA.")
+
+write.csv(
+  ranked_map,
+  file.path(out_dir, "GSEA_Gene_ID_Mapping.csv"),
+  row.names = FALSE
+)
+
+cat("Successfully mapped genes:", nrow(ranked_map), "\n")
+
+
+# ============================================================
+# STEP 20: PREPARE SORTED RANKED GENE LIST
+# ============================================================
+
+gene_list <- ranked_map$RankScore
+
+names(gene_list) <- as.character(ranked_map$ENTREZID)
+
+gene_list <- sort(
+  gene_list,
+  decreasing = TRUE
+)
+
+if (anyDuplicated(names(gene_list)))
+  stop("Duplicate Entrez IDs remain in ranked gene list.")
+
+ranked_output <- data.frame(
+  ENTREZID = names(gene_list),
+  RankScore = as.numeric(gene_list)
+)
+
+write.csv(
+  ranked_output,
+  file.path(out_dir, "GSEA_Ranked_Gene_List.csv"),
+  row.names = FALSE
+)
+
+cat("Total genes in ranked list:", length(gene_list), "\n")
+
+print(head(gene_list))
+
+
+# ============================================================
+# STEP 21: GSEA RESULT AND PLOT FUNCTION
+# ============================================================
+
+save_gsea_results <- function(gsea_obj, prefix, title_base) {
+
+  if (is.null(gsea_obj))
+    return(invisible(NULL))
+
+  result_df <- as.data.frame(gsea_obj)
+
+  write.csv(
+    result_df,
+    file.path(
+      out_dir,
+      paste0(prefix, "_GSEA_All_Results.csv")
+    ),
+    row.names = FALSE
+  )
+
+  if (nrow(result_df) == 0) {
+    message("No enriched terms found for ", prefix)
+    return(invisible(NULL))
+  }
+
+  significant_df <- result_df[
+    !is.na(result_df$p.adjust) &
+      result_df$p.adjust <= adj_pvalue_cutoff,
+    ,
+    drop = FALSE
+  ]
+
+  write.csv(
+    significant_df,
+    file.path(
+      out_dir,
+      paste0(prefix, "_GSEA_Significant_Results.csv")
+    ),
+    row.names = FALSE
+  )
+
+  cat(
+    prefix,
+    "significant pathways:",
+    nrow(significant_df),
+    "\n"
+  )
+
+  if (nrow(significant_df) == 0)
+    return(invisible(NULL))
+
+  gsea_sig <- gsea_obj
+
+  gsea_sig@result <- gsea_sig@result[
+    !is.na(gsea_sig@result$p.adjust) &
+      gsea_sig@result$p.adjust <= adj_pvalue_cutoff,
+    ,
+    drop = FALSE
+  ]
+
+  p_dot <- dotplot(
+    gsea_sig,
+    showCategory = show_categories,
+    title = paste(title_base, "Dotplot")
+  ) +
+    theme_minimal()
+
+  p_ridge <- ridgeplot(
+    gsea_sig,
+    showCategory = show_categories
+  ) +
+    ggtitle(paste(title_base, "Ridgeplot")) +
+    theme_minimal()
+
+  print(p_dot)
+  print(p_ridge)
+
+  ggsave(
+    file.path(out_dir, paste0(prefix, "_GSEA_Dotplot.png")),
+    p_dot,
+    width = 12,
+    height = 8,
+    dpi = 300
+  )
+
+  ggsave(
+    file.path(out_dir, paste0(prefix, "_GSEA_Ridgeplot.png")),
+    p_ridge,
+    width = 12,
+    height = 8,
+    dpi = 300
+  )
+}
+
+
+# ============================================================
+# STEP 22: GO GSEA
+# ============================================================
+
+go_gsea <- gseGO(
+  geneList = gene_list,
+  OrgDb = org.Hs.eg.db,
+  keyType = "ENTREZID",
+  ont = "ALL",
+  minGSSize = minGSSize,
+  maxGSSize = maxGSSize,
+  pvalueCutoff = gsea_pvalue_cutoff,
+  pAdjustMethod = "BH",
+  verbose = FALSE
+)
+
+save_gsea_results(
+  go_gsea,
+  "GO",
+  "GO GSEA"
+)
+
+
+# ============================================================
+# STEP 23: KEGG GSEA
+# ============================================================
+
+kegg_gsea <- gseKEGG(
+  geneList = gene_list,
+  organism = "hsa",
+  keyType = "ncbi-geneid",
+  minGSSize = minGSSize,
+  maxGSSize = maxGSSize,
+  pvalueCutoff = gsea_pvalue_cutoff,
+  pAdjustMethod = "BH",
+  verbose = FALSE
+)
+
+save_gsea_results(
+  kegg_gsea,
+  "KEGG",
+  "KEGG GSEA"
+)
+
+
+# ============================================================
+# STEP 24: REACTOME GSEA
+# ============================================================
+
+reactome_gsea <- gsePathway(
+  geneList = gene_list,
+  organism = "human",
+  minGSSize = minGSSize,
+  maxGSSize = maxGSSize,
+  pvalueCutoff = gsea_pvalue_cutoff,
+  pAdjustMethod = "BH",
+  verbose = FALSE
+)
+
+save_gsea_results(
+  reactome_gsea,
+  "Reactome",
+  "Reactome GSEA"
+)
+
+
+# ============================================================
+# STEP 25: FINAL SUMMARY
+# ============================================================
+
+get_result_count <- function(x) {
+
+  if (is.null(x))
+    return(0)
+
+  result_df <- as.data.frame(x)
+
+  if (nrow(result_df) == 0)
+    return(0)
+
+  sum(
+    !is.na(result_df$p.adjust) &
+      result_df$p.adjust <= adj_pvalue_cutoff
+  )
+}
+
+cat("\n========== GSEA ANALYSIS COMPLETED ==========\n")
+
+cat("Genes tested:", nrow(dge), "\n")
+
+cat("Significant DEGs:", nrow(sig_deg), "\n")
+
+cat("Upregulated DEGs:", nrow(upregulated), "\n")
+
+cat("Downregulated DEGs:", nrow(downregulated), "\n")
+
+cat("Genes in ranked list:", length(gene_list), "\n")
+
+cat("\nGSEA significant pathways:\n")
+
+cat("GO GSEA:", get_result_count(go_gsea), "\n")
+
+cat("KEGG GSEA:", get_result_count(kegg_gsea), "\n")
+
+cat("Reactome GSEA:", get_result_count(reactome_gsea), "\n")
+
+cat("\nAll files saved in:\n")
+cat(out_dir, "\n")
