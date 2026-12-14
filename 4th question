@@ -1,0 +1,106 @@
+
+# ============================================================
+# EXPERIMENT: SCATTER PLOT USING GGPLOT2
+# ============================================================
+
+# STEP 1: INSTALL AND LOAD PACKAGE
+
+if (!requireNamespace("ggplot2", quietly = TRUE)) {
+  install.packages("ggplot2")
+}
+
+library(ggplot2)
+
+
+# STEP 2: IMPORT DATASET
+
+data <- read.csv(file.choose(), header = TRUE)
+
+
+# STEP 3: VIEW DATASET
+
+head(data)
+str(data)
+summary(data)
+
+
+# STEP 4: CHECK REQUIRED COLUMNS
+
+required_columns <- c("Weight", "Height", "Gender")
+
+if (!all(required_columns %in% colnames(data))) {
+  stop("Dataset must contain Weight, Height and Gender columns.")
+}
+
+
+# STEP 5: CONVERT VARIABLES TO CORRECT DATA TYPES
+
+data$Weight <- as.numeric(data$Weight)
+data$Height <- as.numeric(data$Height)
+data$Gender <- as.factor(data$Gender)
+
+
+# STEP 6: REMOVE MISSING VALUES
+
+data <- data[
+  complete.cases(data[, required_columns]),
+]
+
+
+# STEP 7: CREATE SCATTER PLOT
+
+p <- ggplot(
+  data,
+  aes(
+    x = Weight,
+    y = Height,
+    color = Gender
+  )
+) +
+
+  # Add scatter points
+
+  geom_point(size = 3) +
+
+  # Add separate linear regression lines
+
+  geom_smooth(
+    method = "lm",
+    se = TRUE
+  ) +
+
+  # Add title and axis labels
+
+  labs(
+    title = "Relationship Between Weight and Height by Gender",
+    x = "Weight (kg)",
+    y = "Height (cm)",
+    color = "Gender"
+  ) +
+
+  # Apply minimal theme
+
+  theme_minimal()
+
+
+# STEP 8: DISPLAY PLOT
+
+print(p)
+
+
+# STEP 9: SAVE PLOT
+
+ggsave(
+  "Weight_Height_Scatterplot.png",
+  plot = p,
+  width = 8,
+  height = 6,
+  dpi = 300
+)
+
+
+# ============================================================
+# END OF ANALYSIS
+# ============================================================
+
+cat("Scatter plot generated successfully!\n")
