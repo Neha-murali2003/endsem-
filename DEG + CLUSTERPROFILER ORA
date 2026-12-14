@@ -16,17 +16,14 @@
 # STEP 1: INSTALL AND LOAD PACKAGES
 # ============================================================
 
-if (!requireNamespace("BiocManager", quietly = TRUE)) {
+if (!requireNamespace("BiocManager", quietly = TRUE))
   install.packages("BiocManager")
-}
 
-if (!requireNamespace("readxl", quietly = TRUE)) {
+if (!requireNamespace("readxl", quietly = TRUE))
   install.packages("readxl")
-}
 
-if (!requireNamespace("ggplot2", quietly = TRUE)) {
+if (!requireNamespace("ggplot2", quietly = TRUE))
   install.packages("ggplot2")
-}
 
 bioc_pkgs <- c(
   "edgeR",
@@ -64,12 +61,8 @@ gene_id_type <- "SYMBOL"
 
 # DEG filtering thresholds
 
-logFC_cutoff <- 1
-pvalue_cutoff <- 0.05
+logFC_cutoff <- 2
 FDR_cutoff <- 0.05
-
-# Set TRUE to additionally require nominal PValue < 0.05
-use_pvalue_filter <- FALSE
 
 
 # ============================================================
@@ -160,13 +153,13 @@ if (ncol(count_df) < 2) {
   stop("Count matrix needs gene IDs and sample columns.")
 }
 
-# Extract gene identifiers from first column
+# Extract gene identifiers
 
 gene_ids <- trimws(
   as.character(count_df[[1]])
 )
 
-# Remove rows with missing gene IDs
+# Remove missing gene IDs
 
 valid_rows <- !is.na(gene_ids) & gene_ids != ""
 
@@ -196,8 +189,6 @@ count_values[] <- lapply(
 )
 
 count_matrix <- as.matrix(count_values)
-
-# Check dimensions before assigning row names
 
 if (nrow(count_matrix) != length(gene_ids)) {
   stop("Gene ID count does not match count matrix rows.")
@@ -483,27 +474,18 @@ write.csv(
 
 # ============================================================
 # STEP 17: FILTER SIGNIFICANT DEGs
+# CRITERIA:
+# FDR <= 0.05
+# logFC <= -2 OR logFC >= 2
 # ============================================================
 
-if (use_pvalue_filter) {
-
-  sig_deg <- deg_all[
-    deg_all$PValue < pvalue_cutoff &
-      deg_all$FDR < FDR_cutoff &
-      abs(deg_all$logFC) >= logFC_cutoff,
-    ,
-    drop = FALSE
-  ]
-
-} else {
-
-  sig_deg <- deg_all[
-    deg_all$FDR < FDR_cutoff &
-      abs(deg_all$logFC) >= logFC_cutoff,
-    ,
-    drop = FALSE
-  ]
-}
+sig_deg <- deg_all[
+  deg_all$FDR <= FDR_cutoff &
+    (deg_all$logFC <= -logFC_cutoff |
+     deg_all$logFC >= logFC_cutoff),
+  ,
+  drop = FALSE
+]
 
 # Save all significant DEGs
 
@@ -529,11 +511,15 @@ downregulated <- sig_deg[
   drop = FALSE
 ]
 
+# Save upregulated genes
+
 write.csv(
   upregulated,
   file.path(out_dir, "Upregulated_DEGs.csv"),
   row.names = FALSE
 )
+
+# Save downregulated genes
 
 write.csv(
   downregulated,
@@ -551,7 +537,7 @@ if (nrow(sig_deg) == 0) {
 
 
 # ============================================================
-# STEP 18: CONVERT GENE IDS TO ENTREZ IDs
+# STEP 18: CONVERT GENE IDs TO ENTREZ IDs
 # ============================================================
 
 if (gene_id_type == "ENTREZID") {
@@ -589,7 +575,7 @@ if (gene_id_type == "ENTREZID") {
   )
 }
 
-# Retain DEG IDs present in the background
+# Retain DEG IDs present in background
 
 deg_entrez <- intersect(
   deg_entrez,
