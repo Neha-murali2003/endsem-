@@ -62,21 +62,26 @@ library(ReactomePA)
 # STEP 2: SET ANALYSIS PARAMETERS
 # ============================================================
 
+# Select the type of gene identifiers in count matrix
 gene_id_type <- "SYMBOL"
 
 # DEG reporting criteria
-
 logFC_cutoff <- 2
 adj_pvalue_cutoff <- 0.05
 
 # GSEA parameters
-
 gsea_pvalue_cutoff <- 1
 
 minGSSize <- 10
 maxGSSize <- 500
 
+# Number of pathways displayed in dotplots
 show_categories <- 15
+
+# Plot appearance
+label_wrap_width <- 35
+plot_width <- 14
+plot_height <- 11
 
 
 # ============================================================
@@ -341,7 +346,7 @@ dge <- calcNormFactors(
   method = "TMM"
 )
 
-dge$samples
+print(dge$samples)
 
 
 # ============================================================
@@ -396,8 +401,6 @@ deg_all <- topTags(
 )$table
 
 deg_all$GeneID <- rownames(deg_all)
-
-# Rename adjusted P-value for reporting
 
 deg_all$Adjusted.P.Value <- deg_all$FDR
 
@@ -468,7 +471,6 @@ cat("Downregulated genes:", nrow(downregulated), "\n")
 ranked_df <- deg_all
 
 # Signed square root of F-statistic
-
 ranked_df$RankScore <- sign(ranked_df$logFC) *
   sqrt(ranked_df$F)
 
@@ -532,6 +534,7 @@ ranked_map <- ranked_map[
 ]
 
 # Remove duplicate Entrez IDs
+# Retain the mapping with the highest absolute ranking score
 
 ranked_map <- ranked_map[
   order(abs(ranked_map$RankScore), decreasing = TRUE),
@@ -590,15 +593,26 @@ print(head(gene_list))
 
 
 # ============================================================
-# STEP 21: GSEA RESULT AND PLOT FUNCTION
+# STEP 21: GSEA RESULT AND IMPROVED PLOT FUNCTION
+#
+# IMPORTANT CORRECTION:
+# DOTPLOT IS GENERATED EVEN IF ZERO PATHWAYS
+# PASS THE ADJUSTED P-VALUE THRESHOLD.
+#
+# ALL RETURNED PATHWAYS ARE USED FOR DOTPLOT.
+# RIDGEPLOT IS GENERATED ONLY FOR SIGNIFICANT PATHWAYS.
 # ============================================================
 
 save_gsea_results <- function(gsea_obj, prefix, title_base) {
 
-  if (is.null(gsea_obj))
+  if (is.null(gsea_obj)) {
+    message(prefix, ": GSEA returned NULL.")
     return(invisible(NULL))
+  }
 
   result_df <- as.data.frame(gsea_obj)
+
+  # Save all pathway results
 
   write.csv(
     result_df,
@@ -613,6 +627,8 @@ save_gsea_results <- function(gsea_obj, prefix, title_base) {
     message("No enriched terms found for ", prefix)
     return(invisible(NULL))
   }
+
+  # Filter significant pathways
 
   significant_df <- result_df[
     !is.na(result_df$p.adjust) &
@@ -637,50 +653,150 @@ save_gsea_results <- function(gsea_obj, prefix, title_base) {
     "\n"
   )
 
-  if (nrow(significant_df) == 0)
-    return(invisible(NULL))
 
-  gsea_sig <- gsea_obj
+  # ----------------------------------------------------------
+  # DOTPLOT: USE ALL RETURNED PATHWAYS
+  # ----------------------------------------------------------
 
-  gsea_sig@result <- gsea_sig@result[
-    !is.na(gsea_sig@result$p.adjust) &
-      gsea_sig@result$p.adjust <= adj_pvalue_cutoff,
-    ,
-    drop = FALSE
-  ]
+  n_show <- min(show_categories, nrow(result_df))
 
-  p_dot <- dotplot(
-    gsea_sig,
-    showCategory = show_categories,
-    title = paste(title_base, "Dotplot")
+  p_dot <- enrichplot::dotplot(
+    gsea_obj,
+    showCategory = n_show,
+    title = paste(title_base, "- Top", n_show, "Pathways"),
+    color = "p.adjust",
+    font.size = 9
   ) +
-    theme_minimal()
 
-  p_ridge <- ridgeplot(
-    gsea_sig,
-    showCategory = show_categories
-  ) +
-    ggtitle(paste(title_base, "Ridgeplot")) +
-    theme_minimal()
+    # Wrap long pathway names
+
+    scale_y_discrete(
+      labels = function(x) {
+        vapply(
+          x,
+          function(z) {
+            paste(
+              strwrap(z, width = label_wrap_width),
+              collapse = "\n"
+            )
+          },
+          character(1)
+        )
+      }
+    ) +
+
+    # Improve plot appearance
+
+    theme_minimal() +
+
+    theme(
+      plot.title = element_text(
+        size = 15,
+        face = "bold",
+        hjust = 0.5
+      ),
+
+      axis.text.y = element_text(
+        size = 9,
+        lineheight = 0.9
+      ),
+
+      axis.text.x = element_text(
+        size = 10
+      ),
+
+      axis.title = element_text(
+        size = 11
+      ),
+
+      legend.title = element_text(
+        size = 10
+      ),
+
+      legend.text = element_text(
+        size = 9
+      ),
+
+      plot.margin = margin(
+        t = 15,
+        r = 20,
+        b = 15,
+        l = 20
+      )
+    )
 
   print(p_dot)
-  print(p_ridge)
+
+  # Save dotplot
 
   ggsave(
-    file.path(out_dir, paste0(prefix, "_GSEA_Dotplot.png")),
-    p_dot,
-    width = 12,
-    height = 8,
+    filename = file.path(
+      out_dir,
+      paste0(prefix, "_GSEA_Dotplot.png")
+    ),
+    plot = p_dot,
+    width = plot_width,
+    height = plot_height,
     dpi = 300
   )
 
-  ggsave(
-    file.path(out_dir, paste0(prefix, "_GSEA_Ridgeplot.png")),
-    p_ridge,
-    width = 12,
-    height = 8,
-    dpi = 300
-  )
+
+  # ----------------------------------------------------------
+  # RIDGEPLOT: ONLY SIGNIFICANT PATHWAYS
+  # ----------------------------------------------------------
+
+  if (nrow(significant_df) > 0) {
+
+    gsea_sig <- gsea_obj
+
+    gsea_sig@result <- gsea_sig@result[
+      !is.na(gsea_sig@result$p.adjust) &
+        gsea_sig@result$p.adjust <= adj_pvalue_cutoff,
+      ,
+      drop = FALSE
+    ]
+
+    p_ridge <- enrichplot::ridgeplot(
+      gsea_sig,
+      showCategory = min(show_categories, nrow(significant_df))
+    ) +
+
+      ggtitle(paste(title_base, "Significant Pathways")) +
+
+      theme_minimal() +
+
+      theme(
+        plot.title = element_text(
+          size = 15,
+          face = "bold",
+          hjust = 0.5
+        ),
+        axis.text.y = element_text(size = 9)
+      )
+
+    print(p_ridge)
+
+    ggsave(
+      filename = file.path(
+        out_dir,
+        paste0(prefix, "_GSEA_Ridgeplot.png")
+      ),
+      plot = p_ridge,
+      width = plot_width,
+      height = plot_height,
+      dpi = 300
+    )
+
+  } else {
+
+    message(
+      prefix,
+      ": No significant pathways for ridgeplot at adjusted P-value <= ",
+      adj_pvalue_cutoff
+    )
+  }
+
+  invisible(result_df)
 }
 
 
@@ -733,7 +849,7 @@ save_gsea_results(
 # STEP 24: REACTOME GSEA
 # ============================================================
 
-reactome_gsea <- gsePathway(
+reactome_gsea <- ReactomePA::gsePathway(
   geneList = gene_list,
   organism = "human",
   minGSSize = minGSSize,
@@ -791,4 +907,5 @@ cat("KEGG GSEA:", get_result_count(kegg_gsea), "\n")
 cat("Reactome GSEA:", get_result_count(reactome_gsea), "\n")
 
 cat("\nAll files saved in:\n")
+
 cat(out_dir, "\n")
