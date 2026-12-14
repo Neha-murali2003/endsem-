@@ -1,0 +1,402 @@
+
+# ============================================================
+# EXPERIMENT: PRINCIPAL COMPONENT ANALYSIS (PCA)
+# ============================================================
+
+
+# STEP 1: INSTALL AND LOAD REQUIRED PACKAGES
+
+packages <- c("ggplot2", "ggrepel", "factoextra")
+
+for (pkg in packages) {
+  if (!requireNamespace(pkg, quietly = TRUE)) {
+    install.packages(pkg)
+  }
+}
+
+library(ggplot2)
+library(ggrepel)
+library(factoextra)
+
+
+# STEP 2: SELECT CSV OR TXT FILE
+
+file <- file.choose()
+
+
+# STEP 3: DETECT FILE FORMAT AND IMPORT DATA
+
+ext <- tolower(tools::file_ext(file))
+
+if (ext == "csv") {
+
+  raw_data <- read.csv(
+    file,
+    header = TRUE,
+    check.names = FALSE,
+    stringsAsFactors = FALSE
+  )
+
+} else if (ext == "txt") {
+
+  raw_data <- read.delim(
+    file,
+    header = TRUE,
+    check.names = FALSE,
+    stringsAsFactors = FALSE
+  )
+
+} else {
+
+  stop("Please select a CSV or TXT file!")
+
+}
+
+
+# STEP 4: ASSIGN SAMPLE IDs
+
+# If the first column is non-numeric,
+# treat it as sample IDs.
+
+if (!is.numeric(raw_data[[1]])) {
+
+  sample_ids <- make.unique(as.character(raw_data[[1]]))
+
+  raw_data <- raw_data[, -1, drop = FALSE]
+
+} else {
+
+  sample_ids <- paste0("Sample_", seq_len(nrow(raw_data)))
+
+}
+
+rownames(raw_data) <- sample_ids
+
+
+# STEP 5: VIEW DATASET
+
+print(head(raw_data))
+print(dim(raw_data))
+str(raw_data)
+summary(raw_data)
+
+
+# STEP 6: SELECT NUMERICAL VARIABLES
+
+data <- raw_data[
+  ,
+  vapply(raw_data, is.numeric, logical(1)),
+  drop = FALSE
+]
+
+
+# STEP 7: HANDLE MISSING AND NON-FINITE VALUES
+
+data <- data[
+  complete.cases(data) &
+    apply(is.finite(as.matrix(data)), 1, all),
+  ,
+  drop = FALSE
+]
+
+
+# STEP 8: REMOVE ZERO-VARIANCE VARIABLES
+
+data <- data[
+  ,
+  vapply(data, function(x) sd(x) > 0, logical(1)),
+  drop = FALSE
+]
+
+
+# STEP 9: CHECK DATA SUITABILITY
+
+if (nrow(data) < 3 || ncol(data) < 2) {
+  stop("PCA requires at least 3 samples and 2 numerical variables.")
+}
+
+if (nrow(data) != length(sample_ids)) {
+  sample_ids <- sample_ids[as.numeric(rownames(data))]
+}
+
+# Restore sample IDs after filtering
+
+rownames(data) <- sample_ids
+
+
+# STEP 10: PERFORM PCA
+
+pca <- prcomp(
+  data,
+  center = TRUE,
+  scale. = TRUE
+)
+
+
+# STEP 11: PCA SUMMARY
+
+print(summary(pca))
+
+
+# STEP 12: CALCULATE EIGENVALUES
+
+eigenvalues <- pca$sdev^2
+
+print(eigenvalues)
+
+
+# STEP 13: CALCULATE VARIANCE EXPLAINED
+
+variance <- eigenvalues / sum(eigenvalues) * 100
+
+cumulative_variance <- cumsum(variance)
+
+print(variance)
+print(cumulative_variance)
+
+
+# STEP 14: EXTRACT LOADINGS
+
+loadings <- pca$rotation
+
+print(loadings)
+
+
+# STEP 15: EXTRACT PCA SCORES
+
+scores <- pca$x
+
+print(head(scores))
+
+
+# STEP 16: CHECK PRINCIPAL COMPONENTS
+
+if (ncol(scores) < 2) {
+  stop("Two principal components are not available.")
+}
+
+
+# STEP 17: CREATE PCA DATAFRAME
+
+pca_data <- data.frame(
+  Sample = rownames(data),
+  PC1 = scores[, 1],
+  PC2 = scores[, 2]
+)
+
+
+# ============================================================
+# PLOT 1: SCREE PLOT
+# ============================================================
+
+scree_data <- data.frame(
+  PC = seq_along(variance),
+  Variance = variance,
+  Cumulative = cumulative_variance
+)
+
+scree_plot <- ggplot(
+  scree_data,
+  aes(x = PC)
+) +
+
+  geom_line(
+    aes(y = Variance),
+    color = "blue"
+  ) +
+
+  geom_point(
+    aes(y = Variance),
+    color = "blue",
+    size = 3
+  ) +
+
+  geom_line(
+    aes(y = Cumulative),
+    color = "red"
+  ) +
+
+  geom_point(
+    aes(y = Cumulative),
+    color = "red",
+    size = 3
+  ) +
+
+  labs(
+    title = "PCA Scree Plot",
+    x = "Principal Components",
+    y = "Variance Explained (%)"
+  ) +
+
+  theme_minimal()
+
+print(scree_plot)
+
+
+# ============================================================
+# PLOT 2: PCA SCORE PLOT
+# ============================================================
+
+score_plot <- ggplot(
+  pca_data,
+  aes(x = PC1, y = PC2)
+) +
+
+  geom_point(
+    color = "blue",
+    size = 3,
+    alpha = 0.7
+  ) +
+
+  labs(
+    title = "PCA Score Plot",
+    x = paste0("PC1 (", round(variance[1], 2), "%)"),
+    y = paste0("PC2 (", round(variance[2], 2), "%)")
+  ) +
+
+  theme_minimal()
+
+print(score_plot)
+
+
+# ============================================================
+# PLOT 3: PCA LOADING PLOT
+# ============================================================
+
+loading_data <- data.frame(
+  Variable = rownames(loadings),
+  PC1 = loadings[, 1],
+  PC2 = loadings[, 2]
+)
+
+loading_plot <- ggplot(
+  loading_data,
+  aes(x = PC1, y = PC2)
+) +
+
+  geom_point(
+    color = "red",
+    size = 3
+  ) +
+
+  geom_text_repel(
+    aes(label = Variable),
+    size = 3,
+    max.overlaps = Inf,
+    box.padding = 0.5,
+    point.padding = 0.3
+  ) +
+
+  labs(
+    title = "PCA Loading Plot",
+    x = "PC1 Loading",
+    y = "PC2 Loading"
+  ) +
+
+  theme_minimal()
+
+print(loading_plot)
+
+
+# ============================================================
+# PLOT 4: IMPROVED PCA BIPLOT
+# ============================================================
+
+top_variables <- min(10, nrow(loadings))
+
+biplot_plot <- fviz_pca_biplot(
+  pca,
+
+  geom.ind = "point",
+
+  label = "var",
+
+  select.var = list(contrib = top_variables),
+
+  repel = TRUE,
+
+  col.ind = "grey40",
+
+  col.var = "red",
+
+  pointsize = 2,
+
+  arrowsize = 0.6,
+
+  title = "PCA Biplot - Top Contributing Variables",
+
+  legend = "none"
+)
+
+print(biplot_plot)
+
+
+# ============================================================
+# STEP 18: SAVE PCA RESULTS
+# ============================================================
+
+write.csv(
+  scores,
+  "PCA_Scores.csv"
+)
+
+write.csv(
+  loadings,
+  "PCA_Loadings.csv"
+)
+
+write.csv(
+  data.frame(
+    PC = paste0("PC", seq_along(variance)),
+    Eigenvalue = eigenvalues,
+    Variance_Percent = variance,
+    Cumulative_Variance = cumulative_variance
+  ),
+  "PCA_Variance.csv"
+)
+
+
+# ============================================================
+# STEP 19: SAVE PCA PLOTS
+# ============================================================
+
+ggsave(
+  "PCA_Scree_Plot.png",
+  plot = scree_plot,
+  width = 7,
+  height = 5,
+  dpi = 300
+)
+
+ggsave(
+  "PCA_Score_Plot.png",
+  plot = score_plot,
+  width = 7,
+  height = 5,
+  dpi = 300
+)
+
+ggsave(
+  "PCA_Loading_Plot.png",
+  plot = loading_plot,
+  width = 8,
+  height = 6,
+  dpi = 300
+)
+
+ggsave(
+  "PCA_Biplot.png",
+  plot = biplot_plot,
+  width = 9,
+  height = 7,
+  dpi = 300
+)
+
+
+# ============================================================
+# END OF PCA ANALYSIS
+# ============================================================
+
+cat("\nPCA ANALYSIS COMPLETED SUCCESSFULLY!\n")
+
+cat("\nAll PCA results and plots have been saved!\n")
