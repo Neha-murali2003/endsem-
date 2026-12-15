@@ -36,3 +36,50 @@ git log --oneline
 
 # STEP 11: Push changes to your fork
 git push origin master
+
+
+
+
+
+#git init
+
+# STEP 1: Update Ubuntu
+sudo apt update
+
+# STEP 2: Install Git
+sudo apt install git -y
+
+# STEP 3: Check Git version
+git --version
+
+# STEP 4: Configure username and email
+git config --global user.name "Your Name"
+git config --global user.email "yourmail@gmail.com"
+
+# STEP 5: Create project directory
+mkdir myproject
+cd myproject
+
+# STEP 6: Initialize Git repository
+git init
+
+# STEP 7: Create a file
+touch student.txt
+
+# STEP 8: Add content to file
+echo "Name: Neha" > student.txt
+echo "Course: Bioinformatics" >> student.txt
+echo "College: MAHE" >> student.txt
+
+# STEP 9: Display file content
+cat student.txt
+
+# STEP 10: Check Git status
+git status
+
+# STEP 11: Add file to staging area
+git add student.txt
+
+# STEP 12: Commit changes
+git commit -m "Initial commit"
+
